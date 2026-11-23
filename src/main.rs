@@ -13,7 +13,7 @@ mod camera;
 mod geometry;
 mod renderer;
 mod shader;
-mod shaders;
+mod pixel_shaders;
 mod texture;
 mod mesh;
 mod logger;
@@ -24,7 +24,7 @@ use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
 use crate::renderer::{CullMode, DepthTest, InterpMode, RenderMode, Renderer};
 use crate::shader::{Material};
-use crate::shaders::{ColorShader, FlatShader, GouraudShader, PhongShader, SmoothShader, TextureShader};
+use crate::pixel_shaders::{ColorShader, FlatShader, GouraudShader, PhongShader, SmoothShader, TextureShader};
 
 /// ControlSettings holds the various sensitivity and speed settings for the controls.
 struct ControlSettings {

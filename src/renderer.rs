@@ -217,7 +217,6 @@ impl Renderer {
             CullMode::Frontface => front_facing,
         };
         if cull { return; }
-        // near here needs to be defined. it is not related to focal length, just has to be > 0
         let ca = self.compute_outcode(&v0_cam);
         let cb = self.compute_outcode(&v1_cam);
         let cc = self.compute_outcode(&v2_cam);

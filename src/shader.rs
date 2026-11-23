@@ -64,6 +64,20 @@ pub trait Shader {
 }
 
 
+pub trait VertexShader {
+    type Uniforms: 'static;
+
+    fn process_vert(v: Vec3) -> Vec3 {
+        // TODO : Implement vertex processing logic here. For now, return a default value.
+        v
+    }
+
+    fn assign_uniforms(&mut self, uniforms: &Self::Uniforms) {
+        // Default implementation does nothing, but specific shaders can override this to assign uniform values.
+    }
+}
+
+
 
 pub fn interpolate_mesh_attribute<T>(attribute: &[T], verts: &[u32], weights: &[f32]) -> T
 where T: ops::Add<T, Output = T> + ops::Mul<f32, Output = T> + Copy, {
