@@ -23,7 +23,7 @@ use crate::geometry::{Object, Scene, Transform};
 use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
 use crate::renderer::{CullMode, DepthTest, InterpMode, RenderMode, Renderer};
-use crate::shader::{Material};
+use crate::shader::{Material, PerspectiveVertexShader};
 use crate::pixel_shaders::{ColorShader, FlatShader, GouraudShader, PhongShader, SmoothShader, TextureShader};
 
 /// ControlSettings holds the various sensitivity and speed settings for the controls.
@@ -251,7 +251,7 @@ fn get_cube_scene() -> Scene {
             uvs: Some(uvs),
             primitives: triangles.iter().map(|&[a,b,c]| Primitive::Triangle(a, b, c)).collect()
         }),
-        material: Box::new(Material { shader: Box::new(shader) }),
+        material: Box::new(Material::new(Box::new(shader))),
     };
 
     let mut scene = Scene { objects: vec![cube] };
@@ -267,7 +267,7 @@ fn get_cube_scene() -> Scene {
         texture::TextureWrap::Repeat
     );
 
-    scene.objects[0].material.shader.assign_uniforms(&Some(checker_texture));
+    scene.objects[0].material.pixel_shader.assign_uniforms(&Some(checker_texture));
     scene
 }
 
@@ -315,7 +315,7 @@ fn get_tri_scene() -> Scene {
             uvs: Some(uvs),
             primitives: triangles.iter().map(|&[a,b,c]| Primitive::Triangle(a, b, c)).collect()
         }),
-        material: Box::new(Material { shader: Box::new(TextureShader{texture: Some(texture)}) }),
+        material: Box::new(Material::new(Box::new(TextureShader{texture: Some(texture)}) )),
     };
 
     let scene = Scene { objects: vec![cube] };
@@ -329,7 +329,20 @@ fn get_teapot_scene() -> Scene {
     let teapot = Object {
         transform: Transform::new(Vec3::Z_AXIS * 5.0, Quat::IDENTITY, Vec3::IDENTITY),
         mesh: Rc::new(mesh),
-        material: Box::new(Material { shader: Box::new(FlatShader) }),
+        material: Box::new(Material::new(Box::new(FlatShader) )),
+    };
+
+    let scene = Scene { objects: vec![teapot] };
+    scene
+}
+
+fn get_smooth_teapot_scene() -> Scene {
+    let mesh = Mesh::parse_obj("src/meshes/utah_teapot.obj").unwrap();
+
+    let teapot = Object {
+        transform: Transform::new(Vec3::Z_AXIS * 5.0, Quat::IDENTITY, Vec3::IDENTITY),
+        mesh: Rc::new(mesh),
+        material: Box::new(Material::new(Box::new(SmoothShader) )),
     };
 
     let scene = Scene { objects: vec![teapot] };
@@ -342,6 +355,7 @@ fn update_scene(camera: &mut Camera, dt: f32, key_states: &Keys) {
     let scene = &mut camera.scene;
     for obj in &mut scene.objects {
         obj.transform.rot = obj.transform.rot * Quat::from_axis_angle(Vec3::Y_AXIS, 20.0f32.to_radians() * dt);
+        obj.material.vertex_shader.assign_uniforms(&Transform::inverse(&camera.transform));
     }
 
     if key_states[Key::MouseLeft] {
@@ -356,7 +370,7 @@ fn update_scene(camera: &mut Camera, dt: f32, key_states: &Keys) {
             texture::TextureWrap::Repeat
         );
 
-        scene.objects[0].material.shader.assign_uniforms(&checker_texture);
+        scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
     }
     else {
         let checker_texture = texture::Texture::new(
@@ -370,7 +384,7 @@ fn update_scene(camera: &mut Camera, dt: f32, key_states: &Keys) {
             texture::TextureWrap::Repeat
         );
 
-        camera.scene.objects[0].material.shader.assign_uniforms(&checker_texture);
+        camera.scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
     }
 }
 
@@ -392,7 +406,7 @@ fn main() -> Result<(), String> {
     let zoom_sensitivity: f32 = 2.0;
     let camera_speed: f32 = 2.0;
 
-    let scene = get_cube_scene();
+    let scene = get_smooth_teapot_scene();
 
     // Setup and Rendering loop
     let config = ControlSettings { mouse_sensitivity, scroll_sensitivity, zoom_sensitivity, camera_speed };
@@ -401,7 +415,7 @@ fn main() -> Result<(), String> {
     let mut screen = &mut Screen::new(&mut sdl_ctx, SCREEN_WIDTH_PIX, SCREEN_HEIGHT_PIX, PIXEL_SIZE, PIXELS_PER_UNIT, "3D Renderer")?;
     let cam_transform = Transform::new(camera_pos, Quat::IDENTITY, Vec3::IDENTITY);
     let mut camera = Camera::new(scene, cam_transform, fov);
-    let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Both, DepthTest::Less);
+    let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Solid, DepthTest::Less);
 
     let mut key_states: Keys = [false; 256];
 

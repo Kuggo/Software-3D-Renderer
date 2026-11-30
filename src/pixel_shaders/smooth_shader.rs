@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use crate::shader::{VaryingAttributes, Shader, interpolate_mesh_attribute};
+use crate::shader::{VaryingAttributes, PixelShader, interpolate_mesh_attribute};
 use crate::utils::{Color, Vec3};
 
 
@@ -18,7 +18,7 @@ impl VaryingAttributes for SmoothVaryings {
 
 
 pub struct SmoothShader;
-impl Shader for SmoothShader {
+impl PixelShader for SmoothShader {
     type Input = SmoothVaryings;
     type Uniforms = ();
 

@@ -6,6 +6,4 @@ by providing CPU-based implementation in rust, and using only a single pixel dra
 
 
 
-TODO
-- add vertex shader that returns the (Pixel(x, y), z) coords for a vertex
 

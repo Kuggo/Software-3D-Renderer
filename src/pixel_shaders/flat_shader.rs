@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use crate::shader::{VaryingAttributes, Shader, interpolate_mesh_attribute};
+use crate::shader::{VaryingAttributes, PixelShader, interpolate_mesh_attribute};
 use crate::utils::{Color, Vec3};
 
 
@@ -20,7 +20,7 @@ impl VaryingAttributes for FlatVaryings {
 
 
 pub struct FlatShader;
-impl Shader for FlatShader {
+impl PixelShader for FlatShader {
     type Input = FlatVaryings;
     type Uniforms = ();
 

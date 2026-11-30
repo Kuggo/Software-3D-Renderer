@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use crate::shader::{VaryingAttributes, Shader, interpolate};
+use crate::shader::{VaryingAttributes, PixelShader, interpolate};
 use crate::utils::{Color, Vec3};
 
 
@@ -27,7 +27,7 @@ impl VaryingAttributes for GouraudVaryings {
 
 
 pub struct GouraudShader;
-impl Shader for GouraudShader {
+impl PixelShader for GouraudShader {
     type Input = GouraudVaryings;
     type Uniforms = ();
 

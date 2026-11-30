@@ -1,10 +1,10 @@
 use crate::mesh::Mesh;
-use crate::shader::{interpolate_mesh_attribute, VaryingAttributes, Shader};
+use crate::shader::{interpolate_mesh_attribute, VaryingAttributes, PixelShader};
 use crate::utils::Color;
 
 
 pub struct ColorVarying {
-    pub color: Color,
+    color: Color,
 }
 impl VaryingAttributes for ColorVarying {
     fn calculate(mesh: &Mesh, indices: &[u32], weights: &[f32]) -> Self {
@@ -20,7 +20,7 @@ impl VaryingAttributes for ColorVarying {
 
 
 pub struct ColorShader;
-impl Shader for ColorShader {
+impl PixelShader for ColorShader {
     type Input = ColorVarying;
     type Uniforms = ();
 

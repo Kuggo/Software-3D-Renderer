@@ -1,9 +1,10 @@
 use std::cmp::PartialEq;
+use rayon::prelude::*;
 use crate::{Camera, Screen};
 use crate::geometry::*;
 use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
-use crate::shader::{BaseShader};
+use crate::shader::{BasePixelShader, BaseVertexShader, TransformAttribute};
 use crate::utils::{fp_equals, Color, Pixel, Vec2, Vec3, FP_TOLERANCE};
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -16,7 +17,7 @@ pub enum InterpMode {
 pub enum RenderMode {
     Wireframe,
     Solid,
-    Both,
+    Debug,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -84,8 +85,9 @@ struct Vertex {
 struct RenderingContext<'a> {
     screen: &'a mut Screen,
     transform: &'a Transform,
-    shader: &'a dyn BaseShader,
-    mesh: &'a Mesh,
+    pixel_shader: &'a dyn BasePixelShader,
+    vertex_shader: &'a dyn BaseVertexShader,
+    obj: &'a Object,
 }
 
 
@@ -165,7 +167,7 @@ impl Renderer {
 
     /// Renders a single object by applying the view transformation and then rasterizing its primitives.
     fn render_object(&mut self, object: &Object, view: &Transform, screen: &mut Screen) {
-        if !object.material.shader.validate_mesh(&object.mesh) {
+        if !object.material.pixel_shader.validate_mesh(&object.mesh) {
             Logger::error("Invalid mesh for shader, skipping object");
             return;
         }
@@ -174,8 +176,9 @@ impl Renderer {
         let mut ctx = RenderingContext {
             screen,
             transform: &combined_transform,
-            shader: &*object.material.shader,
-            mesh: &object.mesh,
+            pixel_shader: &*object.material.pixel_shader,
+            vertex_shader: &*object.material.vertex_shader,
+            obj: &object,
         };
         for primitive in &object.mesh.primitives {
             match primitive {
@@ -198,14 +201,9 @@ impl Renderer {
     /// then projects them to 2D screen space, and finally converts those to pixel coordinates.
     /// Every pixel in the triangle should be colored according to their interpolated attributes.
     fn render_triangle(&mut self, original_tri: &[u32; 3], ctx: &mut RenderingContext) {
-        let v0_pos = &ctx.mesh.positions[original_tri[0] as usize];
-        let v1_pos = &ctx.mesh.positions[original_tri[1] as usize];
-        let v2_pos = &ctx.mesh.positions[original_tri[2] as usize];
-
-        // Apply transformations to the triangle vertices
-        let v0_cam = ctx.transform.apply_to(v0_pos);
-        let v1_cam = ctx.transform.apply_to(v1_pos);
-        let v2_cam = ctx.transform.apply_to(v2_pos);
+        let v0_cam = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[original_tri[0] as usize], ctx.obj);
+        let v1_cam = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[original_tri[1] as usize], ctx.obj);
+        let v2_cam = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[original_tri[2] as usize], ctx.obj);
 
         // cross product between vectors a->b and a->c gives us the normal of the triangle
         // dot product of the normal with camera->triangle gives us facing direction
@@ -290,7 +288,7 @@ impl Renderer {
                 self.rasterize_line(1, 2, &face, ctx);
                 self.rasterize_line(2, 0, &face, ctx);
             }
-            RenderMode::Both => {
+            RenderMode::Debug => {
                 self.debug_rasterize_line(0, 1, &Color::RED, &face, ctx);
                 self.debug_rasterize_line(1, 2, &Color::RED, &face, ctx);
                 self.debug_rasterize_line(2, 0, &Color::RED, &face, ctx);
@@ -304,11 +302,8 @@ impl Renderer {
     /// then projects them to 2D screen space, and finally converts those to pixel coordinates.
     /// Every pixel in the line should be colored according to their interpolated attributes.
     fn render_line(&mut self, line: &[u32], ctx: &mut RenderingContext) {
-        let v1_pos = &ctx.mesh.positions[line[0] as usize];
-        let v2_pos = &ctx.mesh.positions[line[1] as usize];
-
-        let cam_v1 = ctx.transform.apply_to(v1_pos);
-        let cam_v2 = ctx.transform.apply_to(v2_pos);
+        let cam_v1 = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[line[0] as usize], ctx.obj);
+        let cam_v2 = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[line[1] as usize], ctx.obj);
 
         let endpoints = [
             Vertex { pos: cam_v1, uv: Vec2::X_AXIS },
@@ -344,8 +339,7 @@ impl Renderer {
     /// This calculation starts by applying the combined view and object transformations to it,
     /// then projects it to 2D screen space, and finally converts that to pixel coordinates.
     fn render_point(&mut self, v1: u32, ctx: &mut RenderingContext) {
-        let v_pos = ctx.mesh.positions[v1 as usize];
-        let cam_v = ctx.transform.apply_to(&v_pos);
+        let cam_v = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[v1 as usize], ctx.obj);
         let sv = self.perspective_project(&cam_v);
         let pv = ctx.screen.world_to_screen_coords(sv);
         if ctx.screen.in_bounds(pv.x, pv.y) {
@@ -724,7 +718,7 @@ impl Renderer {
             // we delay computing color of pixel until we know it will be drawn
             let weights = &mut [0f32; 3];   // so far 3 is the max
             self.adjust_bary_weights(bary, face_ctx, z, weights);
-            let color = ctx.shader.shade(ctx.mesh, face_ctx.vert_indices, weights);
+            let color = ctx.pixel_shader.shade(&*ctx.obj.mesh, face_ctx.vert_indices, weights);
             ctx.screen.fast_draw_pixel(idx, &color);
         }
     }
@@ -775,6 +769,3 @@ impl Renderer {
         Vec2::new(point.x, point.y) * (self.focal_length / point.z)
     }
 }
-
-
-

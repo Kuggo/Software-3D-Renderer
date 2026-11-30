@@ -95,6 +95,11 @@ impl Screen {
         self.height_pix as f32 / self.pixels_per_unit
     }
 
+    /// Returns the pixels per unit in world space, (used to convert world coordinates to screen coordinates).
+    pub fn get_ppu(&self) -> f32 {
+        self.pixels_per_unit
+    }
+
     /// Returns the coordinates of the center of the screen in pixel coordinates.
     pub fn get_screen_center_pix(&self) -> (u32, u32) {
         let x = self.width_pix * self.pixel_size / 2;

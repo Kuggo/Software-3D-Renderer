@@ -1,6 +1,6 @@
 use std::any::Any;
 use crate::mesh::Mesh;
-use crate::shader::{interpolate_mesh_attribute, VaryingAttributes, Shader};
+use crate::shader::{interpolate_mesh_attribute, VaryingAttributes, PixelShader};
 use crate::texture::Texture;
 use crate::utils::{Color, Vec2};
 
@@ -24,7 +24,7 @@ impl VaryingAttributes for TextureInput {
 pub struct TextureShader {
     pub texture: Option<Texture<Color>>,
 }
-impl<'a> Shader for TextureShader {
+impl<'a> PixelShader for TextureShader {
     type Input = TextureInput;
     type Uniforms = Texture<Color>;
 
