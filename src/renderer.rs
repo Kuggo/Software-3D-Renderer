@@ -4,8 +4,8 @@ use crate::{Camera, Screen};
 use crate::geometry::*;
 use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
-use crate::shader::{BasePixelShader, BaseVertexShader, TransformAttribute};
-use crate::utils::{fp_equals, Color, Pixel, Vec2, Vec3, FP_TOLERANCE};
+use crate::shader::{BasePixelShader, BaseVertexShader, ClippingContext};
+use crate::utils::{fp_equals, Color, Pixel, Vec2, Vec3, Vec4, FP_TOLERANCE};
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum InterpMode {
@@ -77,8 +77,20 @@ struct FaceContext<'a> {
 
 #[derive(Debug, Copy, Clone)]
 struct Vertex {
-    pos: Vec3,
+    pos: Vec4,
     uv: Vec2,
+}
+
+#[derive(Debug, Copy, Clone)]
+struct ClipPlane {
+    coefficients: Vec4,
+}
+impl ClipPlane {
+    const ZERO: ClipPlane = ClipPlane { coefficients: Vec4::ZERO };
+
+    fn distance(&self, position: Vec4) -> f32 {
+        self.coefficients.dot(&position)
+    }
 }
 
 
@@ -87,7 +99,7 @@ struct RenderingContext<'a> {
     transform: &'a Transform,
     pixel_shader: &'a dyn BasePixelShader,
     vertex_shader: &'a dyn BaseVertexShader,
-    obj: &'a Object,
+    mesh: &'a Mesh,
 }
 
 
@@ -97,10 +109,8 @@ struct RenderingContext<'a> {
 /// Y+ -> up
 /// Z+ -> forward
 pub struct Renderer {
-    focal_length: f32,
-    near: f32,
-    clip_slopes: Vec2,
-    clip_planes: [Plane; 5],
+    clip_ctx: ClippingContext,
+    clip_planes: [ClipPlane; 6],
     interpolation_mode: InterpMode,
     cull_mode: CullMode,
     render_mode: RenderMode,
@@ -118,10 +128,8 @@ impl Renderer {
         let zbuffer = vec![DepthTest::DONT_CARE; (res.0 * res.1)];
 
         Renderer {
-            focal_length: 1.0,
-            near: 0.1,
-            clip_slopes: Vec2::IDENTITY,
-            clip_planes: [Plane::XY ; 5],   // any placeholder is fine
+            clip_ctx: ClippingContext::DEFAULT,
+            clip_planes: Renderer::build_clip_planes(),
             interpolation_mode,
             cull_mode,
             render_mode,
@@ -152,11 +160,7 @@ impl Renderer {
         // setup part
         self.clear_zbuffer(screen);
         let view = Transform::inverse(&camera.transform);
-        let screen_width = screen.get_width_units();
-        let screen_height = screen.get_height_units();
-        self.focal_length = camera.get_focal_length(screen_width);
-        self.clip_slopes = Self::compute_clip_slopes(self.focal_length, screen_width, screen_height);
-        self.clip_planes = self.build_clip_planes();
+        self.clip_ctx = ClippingContext::new(camera.fov.to_radians(), screen.aspect_ratio(), camera.near, camera.far);
 
         // actual rendering part
         for object in &camera.scene.objects {
@@ -178,7 +182,7 @@ impl Renderer {
             transform: &combined_transform,
             pixel_shader: &*object.material.pixel_shader,
             vertex_shader: &*object.material.vertex_shader,
-            obj: &object,
+            mesh: &object.mesh,
         };
         for primitive in &object.mesh.primitives {
             match primitive {
@@ -201,30 +205,28 @@ impl Renderer {
     /// then projects them to 2D screen space, and finally converts those to pixel coordinates.
     /// Every pixel in the triangle should be colored according to their interpolated attributes.
     fn render_triangle(&mut self, original_tri: &[u32; 3], ctx: &mut RenderingContext) {
-        let v0_cam = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[original_tri[0] as usize], ctx.obj);
-        let v1_cam = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[original_tri[1] as usize], ctx.obj);
-        let v2_cam = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[original_tri[2] as usize], ctx.obj);
+        let v0_clip = ctx.vertex_shader.to_clip_space(
+            ctx.mesh.positions[original_tri[0] as usize], ctx.mesh, original_tri, ctx.transform, self.clip_ctx
+        );
+        let v1_clip = ctx.vertex_shader.to_clip_space(
+            ctx.mesh.positions[original_tri[1] as usize], ctx.mesh, original_tri, ctx.transform, self.clip_ctx
+        );
+        let v2_clip = ctx.vertex_shader.to_clip_space(
+            ctx.mesh.positions[original_tri[2] as usize], ctx.mesh, original_tri, ctx.transform, self.clip_ctx
+        );
 
-        // cross product between vectors a->b and a->c gives us the normal of the triangle
-        // dot product of the normal with camera->triangle gives us facing direction
-        let tri_normal = (v1_cam - v0_cam).cross(&(v2_cam - v0_cam));
-        let front_facing = tri_normal.dot(&v0_cam) < 0.0;
-        let cull = match self.cull_mode {
-            CullMode::None => false,
-            CullMode::Backface => !front_facing,
-            CullMode::Frontface => front_facing,
-        };
-        if cull { return; }
-        let ca = self.compute_outcode(&v0_cam);
-        let cb = self.compute_outcode(&v1_cam);
-        let cc = self.compute_outcode(&v2_cam);
+        if self.is_culled(&[v0_clip, v1_clip, v2_clip]) { return; }
+
+        let ca = self.compute_outcode(&v0_clip);
+        let cb = self.compute_outcode(&v1_clip);
+        let cc = self.compute_outcode(&v2_clip);
 
         if (ca & cb & cc) != 0 { return; }  // trivial reject
 
         let verts = [
-            Vertex { pos: v0_cam, uv: Vec2::X_AXIS },
-            Vertex { pos: v1_cam, uv: Vec2::Y_AXIS },
-            Vertex { pos: v2_cam, uv: Vec2::ZERO   }, // third component is implicitly 1.0 - u - v
+            Vertex { pos: v0_clip, uv: Vec2::X_AXIS },
+            Vertex { pos: v1_clip, uv: Vec2::Y_AXIS },
+            Vertex { pos: v2_clip, uv: Vec2::ZERO   }, // third component is implicitly 1.0 - u - v
         ];
 
         // trivial accept
@@ -235,7 +237,7 @@ impl Renderer {
 
         // otherwise clip
         let mut clipped_verts = self.clip_triangle(&verts); // create a convex polygon
-        if clipped_verts.is_empty() {
+        if clipped_verts.len() < 3 {
             return; // not a valid triangle anymore, so we can skip rasterization
         }
 
@@ -245,6 +247,25 @@ impl Renderer {
 
         for clipped_tri in self.triangulate(&clipped_verts) {
             self.process_triangle(original_tri, &verts, &clipped_tri, ctx);
+        }
+    }
+
+    fn is_culled(&self, verts: &[Vec4; 3]) -> bool {
+        if self.cull_mode == CullMode::None {
+            return false;
+        }
+        let a = Vec3::new(verts[0].x, verts[0].y, verts[0].w);
+        let b = Vec3::new(verts[1].x, verts[1].y, verts[1].w);
+        let c = Vec3::new(verts[2].x, verts[2].y, verts[2].w);
+
+        // cross product between vectors a->b and a->c gives us the normal of the triangle
+        // dot product of the normal with camera->triangle gives us facing direction
+        let tri_normal = (b - a).cross(&(c - a));
+        let front_facing = tri_normal.dot(&a) < 0.0;
+        match self.cull_mode {
+            CullMode::None => false,
+            CullMode::Backface => !front_facing,
+            CullMode::Frontface => front_facing,
         }
     }
 
@@ -263,15 +284,10 @@ impl Renderer {
     ) {
         let [v0, v1, v2] = *verts;
         // Project the vertices to 2D screen space
-        let sa = self.perspective_project(&v0.pos);
-        let sb = self.perspective_project(&v1.pos);
-        let sc = self.perspective_project(&v2.pos);
-
-        // convert from screen space to pixel coordinates
-        let pa = ctx.screen.world_to_screen_coords(sa);
-        let pb = ctx.screen.world_to_screen_coords(sb);
-        let pc = ctx.screen.world_to_screen_coords(sc);
-        assert!(ctx.screen.in_bounds(pa.x, pa.y) && ctx.screen.in_bounds(pb.x, pb.y) && ctx.screen.in_bounds(pc.x, pc.y));
+        let pa = self.clip_space_to_screen_space(&v0.pos, ctx.screen);
+        let pb = self.clip_space_to_screen_space(&v1.pos, ctx.screen);
+        let pc = self.clip_space_to_screen_space(&v2.pos, ctx.screen);
+        debug_assert!(ctx.screen.in_bounds(pa.x, pa.y) && ctx.screen.in_bounds(pb.x, pb.y) && ctx.screen.in_bounds(pc.x, pc.y));
 
         let face = FaceContext {
             pixels: &[pa, pb, pc],
@@ -302,21 +318,21 @@ impl Renderer {
     /// then projects them to 2D screen space, and finally converts those to pixel coordinates.
     /// Every pixel in the line should be colored according to their interpolated attributes.
     fn render_line(&mut self, line: &[u32], ctx: &mut RenderingContext) {
-        let cam_v1 = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[line[0] as usize], ctx.obj);
-        let cam_v2 = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[line[1] as usize], ctx.obj);
+        let cam_v1 = ctx.vertex_shader.to_clip_space(
+            ctx.mesh.positions[line[0] as usize], ctx.mesh, line, ctx.transform, self.clip_ctx
+        );
+        let cam_v2 = ctx.vertex_shader.to_clip_space(
+            ctx.mesh.positions[line[1] as usize], ctx.mesh, line, ctx.transform, self.clip_ctx
+        );
 
         let endpoints = [
             Vertex { pos: cam_v1, uv: Vec2::X_AXIS },
             Vertex { pos: cam_v2, uv: Vec2::Y_AXIS }
         ];
         if let Some([mut clipped_v1, mut clipped_v2]) = self.clip_line_segment(&endpoints) {
-            let sa = self.perspective_project(&clipped_v1.pos);
-            let sb = self.perspective_project(&clipped_v2.pos);
-
-            let pa = ctx.screen.world_to_screen_coords(sa);
-            let pb = ctx.screen.world_to_screen_coords(sb);
-
-            assert!(ctx.screen.in_bounds(pa.x, pa.y) && ctx.screen.in_bounds(pb.x, pb.y));
+            let pa = self.clip_space_to_screen_space(&clipped_v1.pos, ctx.screen);
+            let pb = self.clip_space_to_screen_space(&clipped_v2.pos, ctx.screen);
+            debug_assert!(ctx.screen.in_bounds(pa.x, pa.y) && ctx.screen.in_bounds(pb.x, pb.y));
 
             if self.interpolation_mode == InterpMode::DepthCorrect {
                 let mut verts = [clipped_v1, clipped_v2];
@@ -339,9 +355,11 @@ impl Renderer {
     /// This calculation starts by applying the combined view and object transformations to it,
     /// then projects it to 2D screen space, and finally converts that to pixel coordinates.
     fn render_point(&mut self, v1: u32, ctx: &mut RenderingContext) {
-        let cam_v = ctx.vertex_shader.process_vert(ctx.obj.mesh.positions[v1 as usize], ctx.obj);
-        let sv = self.perspective_project(&cam_v);
-        let pv = ctx.screen.world_to_screen_coords(sv);
+        let cam_v = ctx.vertex_shader.to_clip_space(
+            ctx.mesh.positions[v1 as usize], ctx.mesh, &[v1], ctx.transform, self.clip_ctx
+        );
+
+        let pv = self.clip_space_to_screen_space(&cam_v, ctx.screen);
         if ctx.screen.in_bounds(pv.x, pv.y) {
             let verts = &[Vertex { pos: cam_v, uv: Vec2::ZERO }];
             let face = FaceContext {
@@ -358,54 +376,33 @@ impl Renderer {
     // Clipping
     ////////////////////////////////////////////////////////////////////////////////////////////////
 
-    /// Computes the clip slopes based on the focal length and screen dimensions.
-    /// The clip slopes define the horizontal and vertical bounds of the view frustum in cam space.
-    fn compute_clip_slopes(focal_length: f32, screen_width: f32, screen_height: f32) -> Vec2 {
-        let inv_focal = 1.0 / focal_length;
-        Vec2::new(screen_width * 0.5 * inv_focal, screen_height * 0.5 * inv_focal)
-    }
-
     /// Computes the bitmask outcode for a point in camera space.
     /// The bitmask indicates which side of the frustum planes the point is on.
-    fn compute_outcode(&self, p: &Vec3) -> u8 {
-        const OUT_NEAR: u8   = 1 << 0;
-        const OUT_LEFT: u8   = 1 << 1;
-        const OUT_RIGHT: u8  = 1 << 2;
-        const OUT_TOP: u8    = 1 << 3;
-        const OUT_BOTTOM: u8 = 1 << 4;
+    fn compute_outcode(&self, p: &Vec4) -> u8 {
+        const OUT_INVALID_W: u8 = 1 << 6;
+        if p.w <= FP_TOLERANCE {
+            return OUT_INVALID_W;
+        }
+
         let mut code = 0;
-
-        if p.z < self.near {
-            code |= OUT_NEAR;
+        for (i, plane) in self.clip_planes.iter().enumerate() {
+            if plane.distance(*p) < 0.0 {
+                code |= 1 << i;
+            }
         }
-
-        if p.x < -self.clip_slopes.x * p.z {
-            code |= OUT_LEFT;
-        }
-
-        if p.x > self.clip_slopes.x * p.z {
-            code |= OUT_RIGHT;
-        }
-
-        if p.y > self.clip_slopes.y * p.z {
-            code |= OUT_TOP;
-        }
-
-        if p.y < -self.clip_slopes.y * p.z {
-            code |= OUT_BOTTOM;
-        }
-
         code
     }
 
     /// Builds the clip planes based on the near plane and clip slopes.
-    fn build_clip_planes(&self) -> [Plane; 5] {
+    /// Builds the canonical homogeneous clip volume: -w..w in x/y and 0..w in z.
+    fn build_clip_planes() -> [ClipPlane; 6] {
         [
-            Plane::new(Vec3::new(0.0, 0.0, 1.0), -self.near), // near
-            Plane::new(Vec3::new(1.0, 0.0, self.clip_slopes.x), 0.0), // left
-            Plane::new(Vec3::new(-1.0, 0.0, self.clip_slopes.x), 0.0), // right
-            Plane::new(Vec3::new(0.0, -1.0, self.clip_slopes.y), 0.0), // top
-            Plane::new(Vec3::new(0.0, 1.0, self.clip_slopes.y), 0.0), // bottom
+            ClipPlane { coefficients: Vec4::new(1.0, 0.0, 0.0, 1.0) },  // left
+            ClipPlane { coefficients: Vec4::new(-1.0, 0.0, 0.0, 1.0) }, // right
+            ClipPlane { coefficients: Vec4::new(0.0, 1.0, 0.0, 1.0) },  // bottom
+            ClipPlane { coefficients: Vec4::new(0.0, -1.0, 0.0, 1.0) }, // top
+            ClipPlane { coefficients: Vec4::new(0.0, 0.0, 1.0, 0.0) },  // near
+            ClipPlane { coefficients: Vec4::new(0.0, 0.0, -1.0, 1.0) }, // far
         ]
     }
 
@@ -454,13 +451,13 @@ impl Renderer {
     fn clip_intersection(&self, start: Vertex, end: Vertex, start_dist: f32, end_dist: f32) -> Vertex {
         let t = start_dist / (start_dist - end_dist);
         Vertex {
-            pos: Vec3::lerp(&start.pos, &end.pos, t),
+            pos: Vec4::lerp(&start.pos, &end.pos, t),
             uv: Vec2::lerp(&start.uv, &end.uv, t),
         }
     }
 
     /// Clips a convex polygon against a plane.
-    fn clip_polygon_against_plane(&self, input: &[Vertex], plane: &Plane) -> Vec<Vertex> {
+    fn clip_polygon_against_plane(&self, input: &[Vertex], plane: &ClipPlane) -> Vec<Vertex> {
         let mut output = Vec::new();
         if input.is_empty() {
             return output;
@@ -718,7 +715,7 @@ impl Renderer {
             // we delay computing color of pixel until we know it will be drawn
             let weights = &mut [0f32; 3];   // so far 3 is the max
             self.adjust_bary_weights(bary, face_ctx, z, weights);
-            let color = ctx.pixel_shader.shade(&*ctx.obj.mesh, face_ctx.vert_indices, weights);
+            let color = ctx.pixel_shader.shade(&*ctx.mesh, face_ctx.vert_indices, weights);
             ctx.screen.fast_draw_pixel(idx, &color);
         }
     }
@@ -764,8 +761,12 @@ impl Renderer {
         }
     }
 
-    /// Projects a 3D point in camera space to 2D screen space using perspective projection.
-    fn perspective_project(&self, point: &Vec3) -> Vec2 {
-        Vec2::new(point.x, point.y) * (self.focal_length / point.z)
+    fn clip_space_to_screen_space(&self, point: &Vec4, screen: &Screen) -> Pixel {
+        let ndc = Vec2::new(point.x / point.w, point.y / point.w);
+        let screen_units = Vec2::new(
+            ndc.x * screen.get_width_units() * 0.5,
+            ndc.y * screen.get_height_units() * 0.5,
+        );
+        screen.world_to_screen_coords(screen_units)
     }
 }

@@ -3,7 +3,7 @@ use std::ops;
 use std::rc::Rc;
 use crate::geometry::{Object, Transform};
 use crate::mesh::Mesh;
-use crate::utils::{Color, Vec2, Vec3, FP_TOLERANCE};
+use crate::utils::{Color, Vec2, Vec3, Vec4, FP_TOLERANCE};
 
 
 pub struct Material {
@@ -77,27 +77,40 @@ pub trait PixelShader: Sync {
 
 
 
-pub trait VertexAttributes {
-    fn calculate(object: &Object) -> Self
-    where Self: Sized;
 
-    fn validate_obj(object: &Object) -> bool where Self: Sized {
-        // Default implementation: check if the object has the required attributes for this shader input.
-        // This can be overridden by specific shader inputs if they require additional attributes.
-        true
+#[derive(Debug, Copy, Clone)]
+pub struct ClippingContext {
+    /// Camera-space frustum half-width and half-height at z = 1.
+    pub width: f32,
+    pub height: f32,
+    pub near: f32,
+    pub far: f32,
+}
+impl ClippingContext {
+    pub const DEFAULT: Self = Self { width: 1.0, height: 1.0, near: 0.1, far: 100.0 };
+
+    pub fn new(fov: f32, aspect_ratio: f32, near: f32, far: f32) -> Self {
+        let width  = (fov / 2.0).tan() / 1.0;
+        let height = (fov / 2.0).tan() / aspect_ratio;
+        Self { width, height, near, far }
     }
 }
+
+pub trait VertexAttributes {
+    fn calculate(mesh: &Mesh, indices: &[u32], transform: &Transform) -> Self
+    where Self: Sized;
+}
 pub trait BaseVertexShader: Sync {
-    /// Outputs a transformed vertex position in clip space.
-    fn process_vert(&self, v: Vec3, object: &Object) -> Vec3;
+    /// Outputs a transformed vertex position in clip space (-1 to 1 in x,y and 0 to 1 in z)
+    fn to_clip_space(&self, v: Vec3, mesh: &Mesh, indices: &[u32], transform: &Transform, ctx: ClippingContext) -> Vec4;
 
     fn assign_uniforms(&mut self, uniforms: &dyn Any) -> bool;
 }
 impl<T> BaseVertexShader for T
 where T: VertexShader, {
-    fn process_vert(&self, v: Vec3, input: &Object) -> Vec3 {
-        let obj_input = T::Input::calculate(input);
-        self.process_vert(v, &obj_input)
+    fn to_clip_space(&self, v: Vec3, mesh: &Mesh, indices: &[u32], transform: &Transform, ctx: ClippingContext) -> Vec4 {
+        let input = T::Input::calculate(mesh, indices, &transform);
+        self.to_clip_space(v, &input, ctx)
     }
 
     fn assign_uniforms(&mut self, uniforms: &dyn Any) -> bool {
@@ -116,9 +129,9 @@ pub trait VertexShader: Sync {
     type Input: VertexAttributes;
     type Uniforms: 'static;
 
-    fn process_vert(&self, v: Vec3, input: &Self::Input) -> Vec3 {
+    fn to_clip_space(&self, v: Vec3, input: &Self::Input, ctx: ClippingContext) -> Vec4  {
         // Default implementation does nothing, but specific shaders can override this to assign uniform values.
-        v
+        Vec4::new(v.x, v.y, v.z, 1.0)
     }
 
     fn assign_uniforms(&mut self, uniforms: &Self::Uniforms) {
@@ -150,34 +163,30 @@ where T: ops::Add<T, Output = T> + ops::Mul<f32, Output = T> + Copy, {
 
 //////////////////////////////////
 
-pub struct TransformAttribute {
-    pub transform: Transform,
-}
-impl VertexAttributes for TransformAttribute {
-    fn calculate(object: &Object) -> Self {
-        TransformAttribute { transform: object.transform }
+impl VertexAttributes for Transform {
+    fn calculate(mesh: &Mesh, indices: &[u32], transform: &Transform) -> Self {
+        *transform
     }
 }
 
-pub struct PerspectiveVertexShader {
-    view: Transform,
-}
+pub struct PerspectiveVertexShader;
 impl PerspectiveVertexShader {
     pub fn new() -> Self {
-        Self { view: Transform::IDENTITY }
+        Self { }
     }
 }
 impl VertexShader for PerspectiveVertexShader {
-    type Input = TransformAttribute;
+    type Input = Transform;
     type Uniforms = Transform;
 
-    fn process_vert(&self, v: Vec3, input: &Self::Input) -> Vec3 {
-        let transform = self.view.combine_with(&input.transform);
+    fn to_clip_space(&self, v: Vec3, input: &Self::Input, ctx: ClippingContext) -> Vec4 {
+        let transform = input;
         let vec = transform.apply_to(&v);
-        vec
-    }
-
-    fn assign_uniforms(&mut self, uniforms: &Self::Uniforms) {
-        self.view = *uniforms;
+        Vec4::new(
+            vec.x / ctx.width,
+            vec.y / ctx.height,
+            ctx.far / (ctx.far - ctx.near) * (vec.z - ctx.near),
+            vec.z
+        )
     }
 }

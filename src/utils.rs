@@ -1,6 +1,5 @@
 use std::cmp::PartialEq;
-use std::ops;
-use std::ops::{Mul, Sub};
+use std::ops::{Mul, Add, Sub};
 use crate::geometry::lerp;
 
 pub const FP_TOLERANCE: f32 = 1e-6;
@@ -99,7 +98,7 @@ impl Vec2 {
     }
 }
 
-impl ops::Add<Vec2> for Vec2 {
+impl Add<Vec2> for Vec2 {
     type Output = Vec2;
 
     fn add(self, other: Vec2) -> Vec2 {
@@ -113,7 +112,7 @@ impl Sub for Vec2 {
         Vec2::new(self.x - rhs.x, self.y - rhs.y)
     }
 }
-impl ops::Mul<f32> for Vec2 {
+impl Mul<f32> for Vec2 {
     type Output = Vec2;
 
     fn mul(self, scalar: f32) -> Vec2 {
@@ -313,21 +312,21 @@ impl Vec3 {
         *self - self.project_onto(&other)
     }
 }
-impl ops::Add<Vec3> for Vec3 {
+impl Add<Vec3> for Vec3 {
     type Output = Vec3;
 
     fn add(self, other: Vec3) -> Vec3 {
         Vec3::new(self.x + other.x, self.y + other.y, self.z + other.z)
     }
 }
-impl ops::Sub<Vec3> for Vec3 {
+impl Sub<Vec3> for Vec3 {
     type Output = Vec3;
 
     fn sub(self, other: Vec3) -> Vec3 {
         Vec3::new(self.x - other.x, self.y - other.y, self.z - other.z)
     }
 }
-impl ops::Mul<f32> for Vec3 {
+impl Mul<f32> for Vec3 {
     type Output = Vec3;
 
     fn mul(self, scalar: f32) -> Vec3 {
@@ -335,6 +334,36 @@ impl ops::Mul<f32> for Vec3 {
     }
     
 }
+
+
+#[derive(Debug, Copy, PartialEq, Clone)]
+pub struct Vec4 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+impl Vec4 {
+    pub const ZERO: Vec4 = Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
+
+    pub fn new(x: f32, y: f32, z: f32, w: f32) -> Self {
+        Self { x, y, z, w }
+    }
+
+    pub fn dot(&self, other: &Vec4) -> f32 {
+        self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w
+    }
+
+    pub fn lerp(a: &Vec4, b: &Vec4, t: f32) -> Vec4 {
+        Vec4::new(
+            lerp(a.x, b.x, t),
+            lerp(a.y, b.y, t),
+            lerp(a.z, b.z, t),
+            lerp(a.w, b.w, t),
+        )
+    }
+}
+
 
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -522,7 +551,7 @@ impl Color {
     }
 }
 
-impl ops::Add<Color> for Color {
+impl Add<Color> for Color {
     type Output = Color;
 
     fn add(self, other: Color) -> Color {
@@ -535,7 +564,7 @@ impl ops::Add<Color> for Color {
     }
 }
 
-impl ops::Mul<f32> for Color {
+impl Mul<f32> for Color {
     type Output = Color;
 
     fn mul(self, scalar: f32) -> Color {

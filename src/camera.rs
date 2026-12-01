@@ -94,6 +94,11 @@ impl Screen {
     pub fn get_height_units(&self) -> f32 {
         self.height_pix as f32 / self.pixels_per_unit
     }
+    
+    /// Returns the aspect ratio of the screen (width / height) in pixels.
+    pub fn aspect_ratio(&self) -> f32 {
+        self.width_pix as f32 / self.height_pix as f32
+    }
 
     /// Returns the pixels per unit in world space, (used to convert world coordinates to screen coordinates).
     pub fn get_ppu(&self) -> f32 {
@@ -147,7 +152,9 @@ pub struct Camera {
     pub pitch: f32,
     pub yaw: f32,
     pub roll: f32,
-    fov: f32,
+    pub fov: f32,
+    pub near: f32,
+    pub far: f32,
 }
 impl Camera {
     /// Creates a new Camera for a scene, with some initial transform, and field of view (FOV).
@@ -159,15 +166,10 @@ impl Camera {
             yaw: 0.0,
             roll: 0.0,
             fov,
+            near: 0.1,
+            far: 100.0,
         };
         camera
-    }
-
-    /// Calculates the focal length (projection variable) based on the camera's field of view (FOV)
-    /// and the width of the screen in world space units.
-    pub fn get_focal_length(&self, screen_width: f32) -> f32 {
-        let fov = self.fov.to_radians();
-        (screen_width / 2.0) / (fov / 2.0).tan()
     }
 
     /// Adjusts the camera's field of view (FOV) by a given zoom amount, within a reasonable range.
