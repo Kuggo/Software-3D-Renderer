@@ -3,7 +3,9 @@ use sdl2::video::{Window};
 use sdl2::pixels::PixelFormatEnum;
 use crate::utils::*;
 use crate::renderer::Renderer;
-use crate::geometry::{Scene, Transform};
+use crate::geometry::Transform;
+use crate::logger::Logger;
+use crate::scene::SceneManager;
 
 
 /// Screen is responsible to show drawn pixels into a sdl2 window every frame.
@@ -147,7 +149,7 @@ impl Screen {
 /// The Camera represents the viewer's perspective in the 3D scene. 
 /// It holds the position and orientation of the camera, as well as the field of view (FOV) for perspective projection.
 pub struct Camera {
-    pub scene: Scene,
+    pub scene_manager: SceneManager,
     pub transform: Transform,
     pub pitch: f32,
     pub yaw: f32,
@@ -158,9 +160,9 @@ pub struct Camera {
 }
 impl Camera {
     /// Creates a new Camera for a scene, with some initial transform, and field of view (FOV).
-    pub fn new(scene: Scene, transform: Transform, fov: f32) -> Self {
+    pub fn new(scene_manager: SceneManager, transform: Transform, fov: f32) -> Self {
         let camera = Camera {
-            scene,
+            scene_manager,
             transform,
             pitch: 0.0,
             yaw: 0.0,
@@ -226,7 +228,12 @@ impl Camera {
     /// Renderer is provided by the caller so its internal buffers can be reused across frames.
     pub fn draw_frame_to_screen<'b>(&self, screen: &'b mut Screen, renderer: &mut Renderer) -> &'b mut Screen {
         screen.begin_frame(Color::BLACK);
-        renderer.render_scene_from_camera(self, screen);
+        if let Some(scene) = self.scene_manager.active_scene() {
+            renderer.render_scene_from_camera(self, screen, scene);
+        }
+        else {
+            Logger::warn("No active scene; skipping scene rendering");
+        }
         screen.show();
         screen
     }

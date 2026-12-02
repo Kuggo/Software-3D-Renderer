@@ -5,6 +5,7 @@ use crate::geometry::*;
 use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
 use crate::pixel_shader::BasePixelShader;
+use crate::scene::{Object, Scene, SceneManager};
 use crate::vertex_shader::{BaseVertexShader, ClippingContext};
 use crate::utils::{fp_equals, Color, Pixel, Vec2, Vec3, Vec4, FP_TOLERANCE};
 
@@ -157,14 +158,14 @@ impl Renderer {
     }
 
     /// Renders the scene from the perspective of the given camera onto `self.screen`.
-    pub fn render_scene_from_camera(&mut self, camera: &Camera, screen: &mut Screen) {
+    pub fn render_scene_from_camera(&mut self, camera: &Camera, screen: &mut Screen, scene: &Scene) {
         // setup part
         self.clear_zbuffer(screen);
         let view = Transform::inverse(&camera.transform);
         self.clip_ctx = ClippingContext::new(camera.fov.to_radians(), screen.aspect_ratio(), camera.near, camera.far);
 
         // actual rendering part
-        for object in &camera.scene.objects {
+        for object in scene.objects.values() {
             self.render_object(object, &view, screen);
         }
         Logger::info("Finished rendering")

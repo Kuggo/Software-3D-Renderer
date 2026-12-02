@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::ops;
-use crate::geometry::{Object, Transform};
+use crate::geometry::Transform;
 use crate::logger::Logger;
 use crate::mesh::Mesh;
 use crate::utils::{Color, Vec2, Vec3, Vec4, FP_TOLERANCE};

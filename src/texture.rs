@@ -1,4 +1,5 @@
 use std::ops;
+use crate::utils::FP_TOLERANCE;
 
 #[derive(Debug, Clone, Copy)]
 pub enum TextureFilter {
@@ -30,9 +31,12 @@ where T: Copy + ops::Add<T, Output = T> + ops::Mul<f32, Output = T>, {
     }
 
     pub fn sample(&self, u: f32, v: f32) -> T {
+        const MAX: f32 = 1.0 - FP_TOLERANCE;
+        let (u, v) = (u * MAX, v * MAX);    // attempt to map [0, 1] -> [0, MAX] ~ [0, 1)
+
         let (u, v) = match self.wrap {
             TextureWrap::Repeat => (u.rem_euclid(1.0), v.rem_euclid(1.0)),
-            TextureWrap::ClampToEdge => (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)),
+            TextureWrap::ClampToEdge => (u.clamp(0.0, MAX), v.clamp(0.0, MAX)),
         };
 
         match self.filter {

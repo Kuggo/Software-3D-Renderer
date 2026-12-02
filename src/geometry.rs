@@ -1,7 +1,3 @@
-use std::ops::Sub;
-use std::rc::Rc;
-use crate::mesh::Mesh;
-use crate::pixel_shader::{Material, BasePixelShader};
 use crate::utils::*;
 
 
@@ -36,21 +32,6 @@ impl Plane {
     }
 }
 
-
-
-// Objects and Scene
-
-/// A Scene is a collection of objects.
-pub struct Scene {
-    pub objects: Vec<Object>,
-}
-
-/// An Object is an instance of a mesh with a specific transform (position, rotation, scale).
-pub struct Object {
-    pub transform: Transform,
-    pub mesh: Rc<Mesh>,
-    pub material: Box<Material>,
-}
 
 
 /// A Transform represents the position, rotation, and scale of an object in 3D space.
@@ -112,5 +93,4 @@ impl Transform {
         Transform { pos, rot, scale }
     }
 }
-
 
