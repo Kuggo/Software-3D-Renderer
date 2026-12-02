@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use crate::mesh::Mesh;
 use crate::pixel_shader::{interpolate_mesh_attribute, VaryingAttributes, PixelShader};
 use crate::texture::Texture;
@@ -21,11 +22,11 @@ impl VaryingAttributes for TextureInput {
 
 #[derive(Debug, Clone)]
 pub struct TextureShader {
-    pub texture: Option<Texture<Color>>,
+    pub texture: Option<Arc<Texture<Color>>>,
 }
 impl<'a> PixelShader for TextureShader {
     type Input = TextureInput;
-    type Uniforms = Texture<Color>;
+    type Uniforms = Arc<Texture<Color>>;
 
     fn shade(&self, input: &TextureInput) -> Color {
         let texture = self.texture.as_ref().unwrap();
@@ -33,6 +34,6 @@ impl<'a> PixelShader for TextureShader {
     }
 
     fn assign_uniforms(&mut self, uniforms: &Self::Uniforms) {
-        self.texture = Some(uniforms.clone());
+        self.texture = Some(Arc::clone(uniforms));
     }
 }

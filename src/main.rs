@@ -1,11 +1,7 @@
-use std::ops::{Index, Mul};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-
-use sdl2::keyboard::Scancode;
-use sdl2::event::Event;
-use sdl2::mouse::MouseButton;
 
 mod utils;
 use crate::utils::*;
@@ -18,10 +14,12 @@ mod texture;
 mod mesh;
 mod logger;
 mod pixel_shader;
+mod input;
 
 pub use crate::camera::{Camera, Screen};
 use crate::geometry::{Object, Scene, Transform};
 use crate::logger::Logger;
+use crate::input::{InputFrame, InputManager, Key, KeyEvent};
 use crate::mesh::{Mesh, Primitive};
 use crate::pixel_shader::Material;
 use crate::renderer::{CullMode, DepthTest, InterpMode, RenderMode, Renderer};
@@ -36,146 +34,41 @@ struct ControlSettings {
 }
 
 
-type Keys = [bool; 256];
-impl Index<Key> for Keys {
-    type Output = bool;
-
-    fn index(&self, key: Key) -> &Self::Output {
-        match key {
-            _ => &self[key as usize],
-        }
-    }
-}
-
-enum Key {
-    W,
-    A,
-    S,
-    D,
-
-    Space,
-    Shift,
-    Ctrl,
-    Esc,
-
-    MouseLeft,
-    MouseRight,
-    MouseMiddle,
-}
-
-impl Key {
-    fn from_scancode(scancode: Scancode) -> Option<Key> {
-        match scancode {
-            Scancode::W => Some(Key::W),
-            Scancode::A => Some(Key::A),
-            Scancode::S => Some(Key::S),
-            Scancode::D => Some(Key::D),
-            Scancode::Space => Some(Key::Space),
-            Scancode::LShift => Some(Key::Shift),
-            Scancode::LCtrl => Some(Key::Ctrl),
-            Scancode::Escape => Some(Key::Esc),
-            _ => None,
-        }
-    }
-
-    fn from_mouse(mouse_btn: MouseButton) -> Option<Key> {
-        match mouse_btn {
-            MouseButton::Left => Some(Key::MouseLeft),
-            MouseButton::Right => Some(Key::MouseRight),
-            MouseButton::Middle => Some(Key::MouseMiddle),
-            _ => None,
-        }
-    }
-}
-
 /// Handles user inputs and updates the camera accordingly. Returns true if the program should stop.
 /// Events are already frame dependent, so dt should not be for most events.
 /// However, for movement, dt is used to make movement frame rate independent.
-fn user_inputs(sdl_ctx: &mut sdl2::Sdl, cfg: &ControlSettings, camera: &mut Camera,
-               screen: &Screen, key_states: &mut Keys, dt: f32
-) -> bool {
+fn update_camera_input(sdl_ctx: &sdl2::Sdl, cfg: &ControlSettings, camera: &mut Camera,
+               screen: &Screen, input: &InputFrame, dt: f32) {
     let (center_x, center_y) = screen.get_screen_center_pix();
 
-    let mut events = sdl_ctx.event_pump().unwrap();
-    for event in events.poll_iter() {
-        match event {
-            Event::Quit {..} => {
-                return true;
-            },
-
-            Event::KeyDown { scancode, .. } => {
-                let key = match Key::from_scancode(scancode.unwrap()) {
-                    Some(key) => key,
-                    None => continue,
-                };
-                match key {
-                    Key::Esc => return true,
-                    _ => {},
-                }
-
-                key_states[key as usize] = true;
-            },
-
-            Event::KeyUp { scancode, .. } => {
-                let key = match Key::from_scancode(scancode.unwrap()) {
-                    Some(key) => key,
-                    None => continue,
-                };
-
-                key_states[key as usize] = false;
-            },
-
-            Event::MouseMotion { xrel, yrel, .. } => {
-                let delta_yaw = xrel as f32 * cfg.mouse_sensitivity;
-                let delta_pitch = yrel as f32 * cfg.mouse_sensitivity;
-
-                camera.yaw += delta_yaw;
-                camera.pitch = (camera.pitch + delta_pitch).clamp(-89.0, 89.0);
-
-                // setting the mouse to the center
-                sdl_ctx.mouse().warp_mouse_in_window(screen.get_window(), center_x as i32, center_y as i32);
-            },
-
-            Event::MouseWheel { y, .. } => {
-                if key_states[Key::Ctrl] {
-                    let zoom = (y as f32) * cfg.zoom_sensitivity;
-                    camera.zoom(zoom);
-                }
-                else {
-                    let roll = (y as f32) * cfg.scroll_sensitivity;
-                    camera.roll += roll;
-                }
-            },
-
-            Event::MouseButtonDown {mouse_btn, .. } => {
-                //clicks tells you how many clicks it was. Ex: 1 for single click, 2 for double click, etc.
-                if let Some(key) = Key::from_mouse(mouse_btn) {
-                    key_states[key as usize] = true;
-                }
-                // atm nothing is done to know the position of where mouse was clicked, because its always in the center
-            },
-
-            Event::MouseButtonUp {mouse_btn, .. } => {
-                if let Some(key) = Key::from_mouse(mouse_btn) {
-                    key_states[key as usize] = false;
-                }
-            },
-
-            _ => {}
-        }
+    let (xrel, yrel) = input.mouse_delta();
+    if xrel != 0 || yrel != 0 {
+        camera.yaw += xrel as f32 * cfg.mouse_sensitivity;
+        camera.pitch = (camera.pitch + yrel as f32 * cfg.mouse_sensitivity).clamp(-89.0, 89.0);
+        sdl_ctx.mouse().warp_mouse_in_window(screen.get_window(), center_x as i32, center_y as i32);
     }
 
-    let mov_x = (key_states[Key::A] as i32 - key_states[Key::D] as i32) as f32;
-    let mov_y = (key_states[Key::Space] as i32 - key_states[Key::Shift] as i32) as f32;
-    let mov_z = (key_states[Key::W] as i32 - key_states[Key::S] as i32) as f32;
+    camera.zoom(input.zoom_scroll_delta() as f32 * cfg.zoom_sensitivity);
+    camera.roll += input.roll_scroll_delta() as f32 * cfg.scroll_sensitivity;
+
+    let mov_x = (input.is_key_down(Key::A) as i32 - input.is_key_down(Key::D) as i32) as f32;
+    let mov_y = (input.is_key_down(Key::Space) as i32 - input.is_key_down(Key::Shift) as i32) as f32;
+    let mov_z = (input.is_key_down(Key::W) as i32 - input.is_key_down(Key::S) as i32) as f32;
     let mov = Vec3::new(mov_x, mov_y, mov_z).normalize() * (dt * cfg.camera_speed);
 
     camera.move_rel_to_facing(mov);
     camera.update_transform();
-
-    false
 }
 
+
+fn register_callbacks(input: &mut InputManager) {
+    input.register_callback(Key::P, KeyEvent::ToggleOn, |_key, _event, _| {
+        Logger::info("Simulation was paused");
+    });
+    input.register_callback(Key::P, KeyEvent::ToggleOff, |_key, _event, _| {
+        Logger::info("Simulation was resumed");
+    });
+}
 
 
 /// Creates a simple scene with a cube in the center.
@@ -229,7 +122,7 @@ fn get_cube_scene() -> Scene {
         Color::GREEN,
     ];
 
-    let checker_texture = texture::Texture::new(
+    let checker_texture = Arc::new(texture::Texture::new(
         vec![
             Color::WHITE, Color::GREEN,
             Color::BLUE, Color::WHITE,
@@ -238,7 +131,7 @@ fn get_cube_scene() -> Scene {
         2,
         texture::TextureFilter::Nearest,
         texture::TextureWrap::Repeat
-    );
+    ));
 
     let shader = TextureShader { texture: Some(checker_texture) };
     //let shader = ColorShader;
@@ -257,7 +150,7 @@ fn get_cube_scene() -> Scene {
 
     let mut scene = Scene { objects: vec![cube] };
 
-    let checker_texture = texture::Texture::new(
+    let checker_texture = Arc::new(texture::Texture::new(
         vec![
             Color::WHITE, Color::BLUE,
             Color::GREEN, Color::WHITE,
@@ -266,9 +159,9 @@ fn get_cube_scene() -> Scene {
         2,
         texture::TextureFilter::Nearest,
         texture::TextureWrap::Repeat
-    );
+    ));
 
-    scene.objects[0].material.pixel_shader.assign_uniforms(&Some(checker_texture));
+    scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
     scene
 }
 
@@ -296,7 +189,7 @@ fn get_tri_scene() -> Scene {
         Vec2::new(1.0, 1.0),
     ];
 
-    let texture = texture::Texture::new(
+    let texture = Arc::new(texture::Texture::new(
         vec![
             Color::WHITE, Color::RED,
             Color::RED, Color::WHITE,
@@ -305,7 +198,7 @@ fn get_tri_scene() -> Scene {
         2,
         texture::TextureFilter::Nearest,
         texture::TextureWrap::Repeat
-    );
+    ));
 
     let cube = Object {
         transform: Transform::new(Vec3::Z_AXIS * 2.5, Quat::from_axis_angle(Vec3::Y_AXIS, 35f32.to_radians()), Vec3::IDENTITY),
@@ -352,15 +245,18 @@ fn get_smooth_teapot_scene() -> Scene {
 
 /// Updates all objects in the scene before rendering the next frame.
 /// Here is where all the world logic should be done.
-fn update_scene(camera: &mut Camera, dt: f32, key_states: &Keys) {
+fn update_scene(camera: &mut Camera, dt: f32, input: &InputFrame) {
+    if input.is_key_toggled(Key::P) {
+        return;
+    }
     let scene = &mut camera.scene;
     for obj in &mut scene.objects {
         obj.transform.rot = obj.transform.rot * Quat::from_axis_angle(Vec3::Y_AXIS, 20.0f32.to_radians() * dt);
         obj.material.vertex_shader.assign_uniforms(&Transform::inverse(&camera.transform));
     }
 
-    if key_states[Key::MouseLeft] {
-        let checker_texture = texture::Texture::new(
+    if input.is_key_toggled(Key::MouseLeft) {
+        let checker_texture = Arc::new(texture::Texture::new(
             vec![
                 Color::WHITE, Color::BLUE,
                 Color::GREEN, Color::WHITE,
@@ -369,12 +265,12 @@ fn update_scene(camera: &mut Camera, dt: f32, key_states: &Keys) {
             2,
             texture::TextureFilter::Nearest,
             texture::TextureWrap::Repeat
-        );
+        ));
 
         scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
     }
     else {
-        let checker_texture = texture::Texture::new(
+        let checker_texture = Arc::new(texture::Texture::new(
             vec![
                 Color::WHITE, Color::GREEN,
                 Color::BLUE, Color::WHITE,
@@ -383,7 +279,7 @@ fn update_scene(camera: &mut Camera, dt: f32, key_states: &Keys) {
             2,
             texture::TextureFilter::Nearest,
             texture::TextureWrap::Repeat
-        );
+        ));
 
         camera.scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
     }
@@ -418,22 +314,22 @@ fn main() -> Result<(), String> {
     let mut camera = Camera::new(scene, cam_transform, fov);
     let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Debug, DepthTest::Less);
 
-    let mut key_states: Keys = [false; 256];
+    let mut input = InputManager::new(sdl_ctx.event_pump()?);
+    register_callbacks(&mut input);
 
     let target_dt = Duration::from_secs_f64(1.0 / target_fps as f64);
     let mut next_frame = Instant::now();
     let mut dt = target_dt.as_secs_f32();
     loop {
         let frame_start = Instant::now();
+        let input_frame = input.update();
+        if input_frame.quit_requested() { break; }
 
-        update_scene(&mut camera, dt, &key_states);
+        update_scene(&mut camera, dt, &input_frame);
+        update_camera_input(&sdl_ctx, &config, &mut camera, &screen, &input_frame, dt);
 
         // rendering
         screen = camera.draw_frame_to_screen(screen, &mut renderer);
-
-        // input
-        let stop = user_inputs(&mut sdl_ctx, &config, &mut camera, &screen, &mut key_states, dt);
-        if stop { break; }
 
         next_frame += target_dt;
 
@@ -450,4 +346,3 @@ fn main() -> Result<(), String> {
     }
     Ok(())
 }
-
