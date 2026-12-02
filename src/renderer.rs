@@ -71,8 +71,8 @@ impl DepthTest {
 struct FaceContext<'a> {
     pixels: &'a [Pixel],
     vert_indices: &'a [u32],
-    verts_cam: &'a [Vertex],
-    og_verts_cam: &'a [Vertex],
+    verts_clip: &'a [Vertex],
+    og_verts_clip: &'a [Vertex],
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -241,9 +241,7 @@ impl Renderer {
             return; // not a valid triangle anymore, so we can skip rasterization
         }
 
-        if self.interpolation_mode == InterpMode::DepthCorrect {
-            self.convert_poly_bary_cam_to_screen(&mut clipped_verts, &verts);
-        }
+        self.convert_poly_bary_clip_to_screen(&mut clipped_verts, &verts);
 
         for clipped_tri in self.triangulate(&clipped_verts) {
             self.process_triangle(original_tri, &verts, &clipped_tri, ctx);
@@ -269,11 +267,11 @@ impl Renderer {
         }
     }
 
-    fn convert_poly_bary_cam_to_screen(&self, poly: &mut [Vertex], og_verts: &[Vertex]) {
+    fn convert_poly_bary_clip_to_screen(&self, poly: &mut [Vertex], og_verts: &[Vertex]) {
         for v in poly.iter_mut() {
             v.uv = Vec2::new(
-                (v.uv.x * og_verts[0].pos.z) / v.pos.z,
-                (v.uv.y * og_verts[1].pos.z) / v.pos.z
+                (v.uv.x * og_verts[0].pos.w) / v.pos.w,
+                (v.uv.y * og_verts[1].pos.w) / v.pos.w
             );
         }
     }
@@ -292,8 +290,8 @@ impl Renderer {
         let face = FaceContext {
             pixels: &[pa, pb, pc],
             vert_indices: original_tri,
-            verts_cam: verts,
-            og_verts_cam: og_verts,
+            verts_clip: verts,
+            og_verts_clip: og_verts,
         };
         match self.render_mode {
             RenderMode::Solid => {
@@ -334,18 +332,16 @@ impl Renderer {
             let pb = self.clip_space_to_screen_space(&clipped_v2.pos, ctx.screen);
             debug_assert!(ctx.screen.in_bounds(pa.x, pa.y) && ctx.screen.in_bounds(pb.x, pb.y));
 
-            if self.interpolation_mode == InterpMode::DepthCorrect {
-                let mut verts = [clipped_v1, clipped_v2];
-                self.convert_poly_bary_cam_to_screen(&mut verts, &endpoints);
-                clipped_v1.uv = verts[0].uv;
-                clipped_v2.uv = verts[1].uv;
-            }
+            let mut verts = [clipped_v1, clipped_v2];
+            self.convert_poly_bary_clip_to_screen(&mut verts, &endpoints);
+            clipped_v1.uv = verts[0].uv;
+            clipped_v2.uv = verts[1].uv;
 
             let face = FaceContext {
                 pixels: &[pa, pb],
                 vert_indices: line,
-                verts_cam: &[clipped_v1, clipped_v2],
-                og_verts_cam: &endpoints,
+                verts_clip: &[clipped_v1, clipped_v2],
+                og_verts_clip: &endpoints,
             };
             self.rasterize_line(0, 1, &face, ctx);
         }
@@ -365,10 +361,10 @@ impl Renderer {
             let face = FaceContext {
                 pixels: &[pv],
                 vert_indices: &[v1],
-                verts_cam: verts, // uvs will not be used
-                og_verts_cam: verts,
+                verts_clip: verts, // uvs will not be used
+                og_verts_clip: verts,
             };
-            self.draw_pixel(pv, &[1.0, 0.0, 0.0], &face, ctx);
+            self.draw_pixel(pv, &mut [1.0, 0.0, 0.0], &face, ctx);
         }
     }
 
@@ -542,10 +538,10 @@ impl Renderer {
                 let local_w = (d00 * d21 - d01 * d20) * inv_denom;
                 let local_u = 1.0 - local_v - local_w;
                 if local_u >= -FP_TOLERANCE && local_v >= -FP_TOLERANCE && local_w >= -FP_TOLERANCE {
-                    let uv = face_ctx.verts_cam[0].uv * local_u +
-                        face_ctx.verts_cam[1].uv * local_v + face_ctx.verts_cam[2].uv * local_w;
+                    let uv = face_ctx.verts_clip[0].uv * local_u +
+                        face_ctx.verts_clip[1].uv * local_v + face_ctx.verts_clip[2].uv * local_w;
                     let w = 1.0 - uv.x - uv.y;
-                    self.draw_pixel(Pixel::new(x, y), &[uv.x, uv.y, w], face_ctx, ctx);
+                    self.draw_pixel(Pixel::new(x, y), &mut [uv.x, uv.y, w], face_ctx, ctx);
                 }
             }
         }
@@ -564,8 +560,8 @@ impl Renderer {
         let (p0, p1, p2) = (
             face_ctx.pixels[verts[0]], face_ctx.pixels[verts[1]], face_ctx.pixels[verts[2]]);
 
-        let (uv0, uv1, uv2) = (face_ctx.verts_cam[verts[0]].uv,
-                               face_ctx.verts_cam[verts[1]].uv, face_ctx.verts_cam[verts[2]].uv);
+        let (uv0, uv1, uv2) = (face_ctx.verts_clip[verts[0]].uv,
+                               face_ctx.verts_clip[verts[1]].uv, face_ctx.verts_clip[verts[2]].uv);
 
         let long_slope_x      = (p2.x - p0.x) as f32 / (p2.y - p0.y) as f32;
         let long_slope_uv      = (uv2 - uv0) * (1.0 / (p2.y - p0.y) as f32);
@@ -612,7 +608,7 @@ impl Renderer {
         let dx = p2.x - p1.x;
         let dy = p2.y - p1.y;
         if dx == 0 && dy == 0 {
-            let uv = face_ctx.verts_cam[start_idx].uv;
+            let uv = face_ctx.verts_clip[start_idx].uv;
             self.debug_draw_pixel(p1, &[uv.x, uv.y, 1.0 - uv.x - uv.y], color, face_ctx, ctx);
             return;
         }
@@ -622,7 +618,7 @@ impl Renderer {
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
             let p = p1.add(&Pixel::from_vec2(&(slope * t)));
-            let uv = Vec2::lerp(&face_ctx.verts_cam[start_idx].uv, &face_ctx.verts_cam[end_idx].uv, t);
+            let uv = Vec2::lerp(&face_ctx.verts_clip[start_idx].uv, &face_ctx.verts_clip[end_idx].uv, t);
             self.debug_draw_pixel(p, &[uv.x, uv.y, 1.0 - uv.x - uv.y], color, face_ctx, ctx);
         }
     }
@@ -635,14 +631,14 @@ impl Renderer {
         let dx = p2.x - p1.x;
         let dy = p2.y - p1.y;
         if dx == 0 && dy == 0 {
-            let uv = face_ctx.verts_cam[start_idx].uv;
-            self.draw_pixel(p1, &[uv.x, uv.y, 1.0 - uv.x - uv.y], face_ctx, ctx);
+            let uv = face_ctx.verts_clip[start_idx].uv;
+            self.draw_pixel(p1, &mut [uv.x, uv.y, 1.0 - uv.x - uv.y], face_ctx, ctx);
             return;
         }
 
         if dy == 0 {    // screen can already handle horizontal spans, so we can optimize for that case
-            self.draw_hline(p1.y, p1.x, p2.x, face_ctx.verts_cam[start_idx].uv,
-                            face_ctx.verts_cam[end_idx].uv, face_ctx, ctx);
+            self.draw_hline(p1.y, p1.x, p2.x, face_ctx.verts_clip[start_idx].uv,
+                            face_ctx.verts_clip[end_idx].uv, face_ctx, ctx);
             return;
         }
 
@@ -651,8 +647,8 @@ impl Renderer {
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
             let p = p1.add(&Pixel::from_vec2(&(slope * t)));
-            let uv = Vec2::lerp(&face_ctx.verts_cam[start_idx].uv, &face_ctx.verts_cam[end_idx].uv, t);
-            self.draw_pixel(p, &[uv.x, uv.y, 1.0 - uv.x - uv.y], face_ctx, ctx);
+            let uv = Vec2::lerp(&face_ctx.verts_clip[start_idx].uv, &face_ctx.verts_clip[end_idx].uv, t);
+            self.draw_pixel(p, &mut [uv.x, uv.y, 1.0 - uv.x - uv.y], face_ctx, ctx);
         }
     }
 
@@ -677,7 +673,7 @@ impl Renderer {
 
         let idx = ((self.zbuffer_res.0 as i32) * y + x_start) as usize;
         for x in 0..=dx as usize {
-            self.test_and_draw(idx + x, face_ctx, &[uv.x, uv.y, 1.0-uv.x-uv.y], ctx);
+            self.test_and_draw(idx + x, face_ctx, &mut [uv.x, uv.y, 1.0-uv.x-uv.y], ctx);
             uv.x += duv.x;
             uv.y += duv.y;
         }
@@ -689,7 +685,7 @@ impl Renderer {
 
     fn debug_draw_pixel(&mut self, p: Pixel, bary: &[f32], color: &Color, face_ctx: &FaceContext, ctx: &mut RenderingContext) {
         let idx = ((self.zbuffer_res.0 as i32) * (p.y) + (p.x)) as usize;
-        let z = self.interpolate_depth(face_ctx, bary) - 0.1;
+        let z = self.interpolate_clip_space_depth(face_ctx, bary) - 0.1;
         if self.depth_test.test(z, self.zbuffer[idx]) {
             self.zbuffer[idx] = z;
             ctx.screen.fast_draw_pixel(idx, &color);
@@ -700,22 +696,21 @@ impl Renderer {
     /// Draws a pixel on the screen if it passes the depth test.
     /// The color of the pixel is determined by the shader function in the rendering context, which takes the vertex attributes as input.
     /// This function assumes the pixel coordinates are valid and does not perform any bounds checking.
-    fn draw_pixel(&mut self, p: Pixel, bary: &[f32], face_ctx: &FaceContext, ctx: &mut RenderingContext) {
+    fn draw_pixel(&mut self, p: Pixel, bary: &mut [f32], face_ctx: &FaceContext, ctx: &mut RenderingContext) {
         let idx = (self.zbuffer_res.0 as i32) * (p.y) + (p.x);
         self.test_and_draw(idx as usize, face_ctx, bary, ctx);
     }
 
     /// Tests the depth of the pixel against the z-buffer and draws it if it passes.
     /// This is used by both draw_pixel and draw_hline to avoid code duplication.
-    fn test_and_draw(&mut self, idx: usize, face_ctx: &FaceContext, bary: &[f32], ctx: &mut RenderingContext) {
-        let z = self.interpolate_depth(face_ctx, bary);
+    fn test_and_draw(&mut self, idx: usize, face_ctx: &FaceContext, bary: &mut [f32], ctx: &mut RenderingContext) {
+        let z = self.interpolate_clip_space_depth(face_ctx, bary);
         if self.depth_test.test(z, self.zbuffer[idx]) {
             self.zbuffer[idx] = z;
 
             // we delay computing color of pixel until we know it will be drawn
-            let weights = &mut [0f32; 3];   // so far 3 is the max
-            self.adjust_bary_weights(bary, face_ctx, z, weights);
-            let color = ctx.pixel_shader.shade(&*ctx.mesh, face_ctx.vert_indices, weights);
+            self.adjust_bary_weights(bary, face_ctx);
+            let color = ctx.pixel_shader.shade(&*ctx.mesh, face_ctx.vert_indices, bary);
             ctx.screen.fast_draw_pixel(idx, &color);
         }
     }
@@ -725,38 +720,27 @@ impl Renderer {
     ////////////////////////////////////////////////////////////////////////////////////////////////
 
     /// Interpolates the depth of a pixel based on the interpolation mode.
-    fn interpolate_depth(&self, face_ctx: &FaceContext, bary: &[f32]) -> f32 {
-        let len = face_ctx.og_verts_cam.len();
-        match self.interpolation_mode {
-            InterpMode::Linear => {
-                let mut z = 0.0;
-                for i in 0..len {
-                    z += bary[i] * face_ctx.og_verts_cam[i].pos.z;
-                }
-                z
-            },
-            InterpMode::DepthCorrect => {
-                let mut inv_z = 0.0;
-                for i in 0..len {
-                    inv_z += bary[i] / face_ctx.og_verts_cam[i].pos.z;
-                }
-                1.0 / inv_z
-            },
+    fn interpolate_clip_space_depth(&self, face_ctx: &FaceContext, bary: &[f32]) -> f32 {
+        let len = face_ctx.og_verts_clip.len();
+        let mut z = 0.0;
+        for i in 0..len {
+            z += bary[i] * face_ctx.og_verts_clip[i].pos.z/face_ctx.og_verts_clip[i].pos.w;
         }
+        z
     }
 
     /// Adjusts the barycentric weights according to the interpolation mode.
-    fn adjust_bary_weights(&self, bary: &[f32], face_ctx: &FaceContext, z: f32, weights: &mut [f32]) {
-        match self.interpolation_mode {
-            InterpMode::Linear => {
-                for i in 0..face_ctx.og_verts_cam.len() {
-                    weights[i] = bary[i];
-                }
+    fn adjust_bary_weights(&self, bary: &mut [f32], face_ctx: &FaceContext) {
+        if let InterpMode::DepthCorrect = self.interpolation_mode {
+            let len = face_ctx.og_verts_clip.len();
+            let mut inv_z = 0.0;
+            for i in 0..len {
+                inv_z += bary[i] / face_ctx.og_verts_clip[i].pos.w;
             }
-            InterpMode::DepthCorrect => {
-                for i in 0..face_ctx.og_verts_cam.len() {
-                    weights[i] = (bary[i] / face_ctx.og_verts_cam[i].pos.z) * z;
-                }
+            let z = 1.0 / inv_z;
+
+            for i in 0..len {
+                bary[i] = (bary[i] / face_ctx.og_verts_clip[i].pos.w) * z;
             }
         }
     }
