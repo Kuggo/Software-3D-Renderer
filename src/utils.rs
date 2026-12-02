@@ -175,7 +175,7 @@ impl Pixel {
 }
 
 
-#[derive(Debug, Copy, PartialEq, Clone)]
+#[derive(Debug, Copy, PartialEq, Clone, Default)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,

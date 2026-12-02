@@ -1,6 +1,7 @@
 use std::any::Any;
 use std::ops;
 use crate::geometry::{Object, Transform};
+use crate::logger::Logger;
 use crate::mesh::Mesh;
 use crate::utils::{Color, Vec2, Vec3, Vec4, FP_TOLERANCE};
 
@@ -28,6 +29,10 @@ pub trait VertexAttributes {
     where Self: Sized;
 }
 pub trait BaseVertexShader: Sync {
+    fn new() -> Self where Self: Sized + Default {
+        Self::default()
+    }
+
     /// Outputs a transformed vertex position in clip space (-1 to 1 in x,y and 0 to 1 in z)
     fn to_clip_space(&self, v: Vec3, mesh: &Mesh, indices: &[u32], transform: &Transform, ctx: ClippingContext) -> Vec4;
 
@@ -46,6 +51,10 @@ where T: VertexShader, {
             true
         }
         else {
+            Logger::error(&format!(
+                "VertexShader::assign_uniforms called, but {:?} does not use uniforms of type {:?}, but {:?} was passed.",
+                std::any::type_name::<Self>(), std::any::type_name::<T::Uniforms>(), uniforms
+            ));
             false
         }
     }
@@ -54,15 +63,20 @@ where T: VertexShader, {
 
 pub trait VertexShader: Sync {
     type Input: VertexAttributes;
-    type Uniforms: 'static;
+    type Uniforms: 'static + Clone + Default;
 
     fn to_clip_space(&self, v: Vec3, input: &Self::Input, ctx: ClippingContext) -> Vec4  {
         // Default implementation does nothing, but specific shaders can override this to assign uniform values.
+        Logger::warn("VertexShader::to_clip_space called, but no implementation was provided. Returning unmodified vertex.");
         Vec4::new(v.x, v.y, v.z, 1.0)
     }
 
     fn assign_uniforms(&mut self, uniforms: &Self::Uniforms) {
         // Default implementation does nothing, but specific shaders can override this to assign uniform values.
+        Logger::warn(&format!(
+            "VertexShader::assign_uniforms called, but {:?} does not use uniforms ({:?} were passed).",
+            std::any::type_name::<Self>(), std::any::type_name::<Self::Uniforms>()
+        ));
     }
 }
 
@@ -75,25 +89,29 @@ impl VertexAttributes for Transform {
         *transform
     }
 }
-
-pub struct PerspectiveVertexShader;
-impl PerspectiveVertexShader {
-    pub fn new() -> Self {
-        Self { }
+impl Default for Transform {
+    fn default() -> Self {
+        Transform::IDENTITY
     }
 }
+
+#[derive(Default)]
+pub struct PerspectiveVertexShader;
 impl VertexShader for PerspectiveVertexShader {
     type Input = Transform;
     type Uniforms = Transform;
 
     fn to_clip_space(&self, v: Vec3, input: &Self::Input, ctx: ClippingContext) -> Vec4 {
-        let transform = input;
-        let vec = transform.apply_to(&v);
-        Vec4::new(
-            vec.x / ctx.width,
-            vec.y / ctx.height,
-            ctx.far / (ctx.far - ctx.near) * (vec.z - ctx.near),
-            vec.z
-        )
+        world_to_clip_space(v, input, ctx)
     }
+}
+
+pub fn world_to_clip_space(v: Vec3, transform: &Transform, ctx: ClippingContext) -> Vec4 {
+    let vec = transform.apply_to(&v);
+    Vec4::new(
+        vec.x / ctx.width,
+        vec.y / ctx.height,
+        ctx.far / (ctx.far - ctx.near) * (vec.z - ctx.near),
+        vec.z
+    )
 }

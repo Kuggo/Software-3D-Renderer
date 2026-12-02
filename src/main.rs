@@ -1,3 +1,4 @@
+use crate::vertex_shader::BaseVertexShader;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
@@ -15,6 +16,7 @@ mod mesh;
 mod logger;
 mod pixel_shader;
 mod input;
+mod vertex_shaders;
 
 pub use crate::camera::{Camera, Screen};
 use crate::geometry::{Object, Scene, Transform};
@@ -24,6 +26,7 @@ use crate::mesh::{Mesh, Primitive};
 use crate::pixel_shader::Material;
 use crate::renderer::{CullMode, DepthTest, InterpMode, RenderMode, Renderer};
 use crate::pixel_shaders::{ColorShader, FlatShader, GouraudShader, PhongShader, SmoothShader, TextureShader};
+use crate::vertex_shaders::wave_shader::{WaveVertexShader, WaveVertexShaderUniforms};
 
 /// ControlSettings holds the various sensitivity and speed settings for the controls.
 struct ControlSettings {
@@ -133,7 +136,7 @@ fn get_cube_scene() -> Scene {
         texture::TextureWrap::Repeat
     ));
 
-    let shader = TextureShader { texture: Some(checker_texture) };
+    let shader = TextureShader::new(checker_texture);
     //let shader = ColorShader;
 
     let cube = Object {
@@ -163,6 +166,66 @@ fn get_cube_scene() -> Scene {
 
     scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
     scene
+}
+
+/// Creates a static, tessellated plane with a checkerboard texture repeated across its UVs.
+fn get_plane_scene() -> Scene {
+    const CELLS_X: u32 = 12;
+    const CELLS_Y: u32 = 8;
+    const WIDTH: f32 = 6.0;
+    const HEIGHT: f32 = 4.0;
+    let stride = CELLS_X + 1;
+
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
+    let mut primitives = Vec::new();
+    for y in 0..=CELLS_Y {
+        for x in 0..=CELLS_X {
+            positions.push(Vec3::new(
+                (x as f32 / CELLS_X as f32 - 0.5) * WIDTH,
+                (y as f32 / CELLS_Y as f32 - 0.5) * HEIGHT,
+                0.0,
+            ));
+            // Each half-UV step covers one texel of the 2x2 checker texture.
+            uvs.push(Vec2::new(x as f32 * 1.0, y as f32 * 1.0));
+        }
+    }
+
+    for y in 0..CELLS_Y {
+        for x in 0..CELLS_X {
+            let bottom_left = y * stride + x;
+            let bottom_right = bottom_left + 1;
+            let top_left = bottom_left + stride;
+            let top_right = top_left + 1;
+            primitives.push(Primitive::Triangle(bottom_left, top_left, bottom_right));
+            primitives.push(Primitive::Triangle(bottom_right, top_left, top_right));
+        }
+    }
+
+    let checker_texture = Arc::new(texture::Texture::new(
+        vec![Color::WHITE, Color::BLUE, Color::GREEN, Color::WHITE],
+        2,
+        2,
+        texture::TextureFilter::Nearest,
+        texture::TextureWrap::Repeat,
+    ));
+
+    let plane = Object {
+        transform: Transform::new(Vec3::Z_AXIS * 5.0, Quat::IDENTITY, Vec3::IDENTITY),
+        mesh: Rc::new(Mesh {
+            positions,
+            colors: None,
+            normals: None,
+            uvs: Some(uvs),
+            primitives,
+        }),
+        material: Box::new(Material::new_with_vertex_shader(
+            Box::new(TextureShader::new(checker_texture)),
+            Box::new(WaveVertexShader::new())
+        )),
+    };
+
+    Scene { objects: vec![plane] }
 }
 
 
@@ -245,44 +308,21 @@ fn get_smooth_teapot_scene() -> Scene {
 
 /// Updates all objects in the scene before rendering the next frame.
 /// Here is where all the world logic should be done.
-fn update_scene(camera: &mut Camera, dt: f32, input: &InputFrame) {
+fn update_scene(camera: &mut Camera, dt: f32, time: f32, input: &InputFrame) {
     if input.is_key_toggled(Key::P) {
         return;
     }
     let scene = &mut camera.scene;
     for obj in &mut scene.objects {
-        obj.transform.rot = obj.transform.rot * Quat::from_axis_angle(Vec3::Y_AXIS, 20.0f32.to_radians() * dt);
-        obj.material.vertex_shader.assign_uniforms(&Transform::inverse(&camera.transform));
+        //obj.transform.rot = obj.transform.rot * Quat::from_axis_angle(Vec3::Y_AXIS, 20.0f32.to_radians() * dt);
     }
-
-    if input.is_key_toggled(Key::MouseLeft) {
-        let checker_texture = Arc::new(texture::Texture::new(
-            vec![
-                Color::WHITE, Color::BLUE,
-                Color::GREEN, Color::WHITE,
-            ],
-            2,
-            2,
-            texture::TextureFilter::Nearest,
-            texture::TextureWrap::Repeat
-        ));
-
-        scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
-    }
-    else {
-        let checker_texture = Arc::new(texture::Texture::new(
-            vec![
-                Color::WHITE, Color::GREEN,
-                Color::BLUE, Color::WHITE,
-            ],
-            2,
-            2,
-            texture::TextureFilter::Nearest,
-            texture::TextureWrap::Repeat
-        ));
-
-        camera.scene.objects[0].material.pixel_shader.assign_uniforms(&checker_texture);
-    }
+    scene.objects[0].material.vertex_shader.assign_uniforms(&WaveVertexShaderUniforms {
+        time,
+        amplitude: 0.5,
+        frequency: 2.0,
+        center: Vec3::ZERO,
+        up: Vec3::Z_AXIS,
+    });
 }
 
 
@@ -303,7 +343,7 @@ fn main() -> Result<(), String> {
     let zoom_sensitivity: f32 = 2.0;
     let camera_speed: f32 = 2.0;
 
-    let scene = get_cube_scene();
+    let scene = get_plane_scene();
 
     // Setup and Rendering loop
     let config = ControlSettings { mouse_sensitivity, scroll_sensitivity, zoom_sensitivity, camera_speed };
@@ -312,20 +352,21 @@ fn main() -> Result<(), String> {
     let mut screen = &mut Screen::new(&mut sdl_ctx, SCREEN_WIDTH_PIX, SCREEN_HEIGHT_PIX, PIXEL_SIZE, PIXELS_PER_UNIT, "3D Renderer")?;
     let cam_transform = Transform::new(camera_pos, Quat::IDENTITY, Vec3::IDENTITY);
     let mut camera = Camera::new(scene, cam_transform, fov);
-    let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Debug, DepthTest::Less);
+    let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Solid, DepthTest::Less);
 
     let mut input = InputManager::new(sdl_ctx.event_pump()?);
     register_callbacks(&mut input);
 
     let target_dt = Duration::from_secs_f64(1.0 / target_fps as f64);
-    let mut next_frame = Instant::now();
+    let start_time = Instant::now();
+    let mut next_frame = start_time;
     let mut dt = target_dt.as_secs_f32();
     loop {
         let frame_start = Instant::now();
         let input_frame = input.update();
         if input_frame.quit_requested() { break; }
 
-        update_scene(&mut camera, dt, &input_frame);
+        update_scene(&mut camera, dt, start_time.elapsed().as_secs_f32(), &input_frame);
         update_camera_input(&sdl_ctx, &config, &mut camera, &screen, &input_frame, dt);
 
         // rendering
@@ -345,4 +386,27 @@ fn main() -> Result<(), String> {
         Logger::info(&format!("FPS: {:.0}", 1.0 / dt));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plane_triangles_use_only_grid_vertices() {
+        let scene = get_plane_scene();
+        let mesh = &scene.objects[0].mesh;
+
+        assert_eq!(mesh.positions.len(), 117);
+        assert_eq!(mesh.uvs.as_ref().unwrap().len(), mesh.positions.len());
+        assert_eq!(mesh.primitives.len(), 192);
+        for primitive in &mesh.primitives {
+            let Primitive::Triangle(a, b, c) = primitive else {
+                panic!("plane should contain only triangles");
+            };
+            assert!((*a as usize) < mesh.positions.len());
+            assert!((*b as usize) < mesh.positions.len());
+            assert!((*c as usize) < mesh.positions.len());
+        }
+    }
 }

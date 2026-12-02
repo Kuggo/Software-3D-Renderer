@@ -1,5 +1,4 @@
 use std::ops;
-use crate::utils::FP_TOLERANCE;
 
 #[derive(Debug, Clone, Copy)]
 pub enum TextureFilter {
@@ -31,19 +30,15 @@ where T: Copy + ops::Add<T, Output = T> + ops::Mul<f32, Output = T>, {
     }
 
     pub fn sample(&self, u: f32, v: f32) -> T {
-        const MAX: f32 = 1.0 - FP_TOLERANCE;
-
-        let (u, v) = (u * MAX, v * MAX);    // attempt to map [0, 1] -> [0, MAX] ~ [0, 1)
-
         let (u, v) = match self.wrap {
-            TextureWrap::Repeat => (u.fract(), v.fract()),
-            TextureWrap::ClampToEdge => (u.clamp(0.0, MAX), v.clamp(0.0, MAX)),
+            TextureWrap::Repeat => (u.rem_euclid(1.0), v.rem_euclid(1.0)),
+            TextureWrap::ClampToEdge => (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)),
         };
 
         match self.filter {
             TextureFilter::Nearest => {
-                let x = (u * self.width as f32) as u32;
-                let y = (v * self.height as f32) as u32;
+                let x = ((u * self.width as f32) as u32).min(self.width - 1);
+                let y = ((v * self.height as f32) as u32).min(self.height - 1);
                 self.data[(y * self.width + x) as usize]
             },
             TextureFilter::Bilinear => {
@@ -67,3 +62,34 @@ where T: Copy + ops::Add<T, Output = T> + ops::Mul<f32, Output = T>, {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{Texture, TextureFilter, TextureWrap};
+    use crate::utils::Color;
+
+    fn checker(wrap: TextureWrap, filter: TextureFilter) -> Texture<Color> {
+        Texture::new(
+            vec![Color::WHITE, Color::RED, Color::GREEN, Color::BLUE],
+            2,
+            2,
+            filter,
+            wrap,
+        )
+    }
+
+    #[test]
+    fn repeat_wraps_scaled_and_negative_uvs() {
+        let texture = checker(TextureWrap::Repeat, TextureFilter::Nearest);
+        assert_eq!(texture.sample(0.25, 0.25), Color::WHITE);
+        assert_eq!(texture.sample(1.25, 0.25), Color::WHITE);
+        assert_eq!(texture.sample(-0.25, 0.25), Color::RED);
+        assert_eq!(texture.sample(1.0, 0.25), texture.sample(0.0, 0.25));
+    }
+
+    #[test]
+    fn bilinear_clamp_samples_edges_without_overflow() {
+        let texture = checker(TextureWrap::ClampToEdge, TextureFilter::Bilinear);
+        assert_eq!(texture.sample(0.0, 0.0), Color::WHITE);
+        assert_eq!(texture.sample(1.0, 1.0), Color::BLUE);
+    }
+}

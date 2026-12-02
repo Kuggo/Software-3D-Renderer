@@ -19,14 +19,18 @@ impl VaryingAttributes for TextureInput {
     }
 }
 
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct TextureShader {
     pub texture: Option<Arc<Texture<Color>>>,
 }
+impl TextureShader {
+    pub fn new(texture: Arc<Texture<Color>>) -> Self {
+        Self { texture: Some(texture) }
+    }
+}
 impl<'a> PixelShader for TextureShader {
     type Input = TextureInput;
-    type Uniforms = Arc<Texture<Color>>;
+    type Uniforms = Option<Arc<Texture<Color>>>;
 
     fn shade(&self, input: &TextureInput) -> Color {
         let texture = self.texture.as_ref().unwrap();
@@ -34,6 +38,8 @@ impl<'a> PixelShader for TextureShader {
     }
 
     fn assign_uniforms(&mut self, uniforms: &Self::Uniforms) {
-        self.texture = Some(Arc::clone(uniforms));
+        if let Some(uniforms) = uniforms {
+            self.texture = Some(Arc::clone(uniforms));
+        }
     }
 }

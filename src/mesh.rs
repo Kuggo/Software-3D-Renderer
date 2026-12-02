@@ -21,6 +21,8 @@ pub struct Mesh {
     pub positions: Vec<Vec3>,
     pub colors: Option<Vec<Color>>,
     pub normals: Option<Vec<Vec3>>,
+    /// Per-vertex texture coordinates interpolated across each primitive.
+    /// Values outside 0..1 select repeated texture tiles when the texture uses `Repeat`.
     pub uvs: Option<Vec<Vec2>>,
 }
 impl Mesh {
@@ -158,4 +160,3 @@ impl Mesh {
         Ok(mesh)
     }
 }
-
