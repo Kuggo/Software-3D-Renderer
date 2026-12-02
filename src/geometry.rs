@@ -1,7 +1,7 @@
 use std::ops::Sub;
 use std::rc::Rc;
 use crate::mesh::Mesh;
-use crate::shader::{Material, BasePixelShader};
+use crate::pixel_shader::{Material, BasePixelShader};
 use crate::utils::*;
 
 

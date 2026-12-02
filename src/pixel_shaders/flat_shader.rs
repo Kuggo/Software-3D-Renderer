@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use crate::shader::{VaryingAttributes, PixelShader, interpolate_mesh_attribute};
+use crate::pixel_shader::{VaryingAttributes, PixelShader, interpolate_mesh_attribute};
 use crate::utils::{Color, Vec3};
 
 

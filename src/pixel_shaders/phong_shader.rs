@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use crate::shader::{VaryingAttributes, BasePixelShader, PixelShader, interpolate_mesh_attribute};
+use crate::pixel_shader::{VaryingAttributes, BasePixelShader, PixelShader, interpolate_mesh_attribute};
 use crate::utils::{Color, Vec2, Vec3};
 
 pub struct PhongVaryings {

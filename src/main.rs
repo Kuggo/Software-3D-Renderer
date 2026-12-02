@@ -12,18 +12,19 @@ use crate::utils::*;
 mod camera;
 mod geometry;
 mod renderer;
-mod shader;
+mod vertex_shader;
 mod pixel_shaders;
 mod texture;
 mod mesh;
 mod logger;
+mod pixel_shader;
 
 pub use crate::camera::{Camera, Screen};
 use crate::geometry::{Object, Scene, Transform};
 use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
+use crate::pixel_shader::Material;
 use crate::renderer::{CullMode, DepthTest, InterpMode, RenderMode, Renderer};
-use crate::shader::{Material, PerspectiveVertexShader};
 use crate::pixel_shaders::{ColorShader, FlatShader, GouraudShader, PhongShader, SmoothShader, TextureShader};
 
 /// ControlSettings holds the various sensitivity and speed settings for the controls.
@@ -406,7 +407,7 @@ fn main() -> Result<(), String> {
     let zoom_sensitivity: f32 = 2.0;
     let camera_speed: f32 = 2.0;
 
-    let scene = get_smooth_teapot_scene();
+    let scene = get_cube_scene();
 
     // Setup and Rendering loop
     let config = ControlSettings { mouse_sensitivity, scroll_sensitivity, zoom_sensitivity, camera_speed };
@@ -415,7 +416,7 @@ fn main() -> Result<(), String> {
     let mut screen = &mut Screen::new(&mut sdl_ctx, SCREEN_WIDTH_PIX, SCREEN_HEIGHT_PIX, PIXEL_SIZE, PIXELS_PER_UNIT, "3D Renderer")?;
     let cam_transform = Transform::new(camera_pos, Quat::IDENTITY, Vec3::IDENTITY);
     let mut camera = Camera::new(scene, cam_transform, fov);
-    let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Solid, DepthTest::Less);
+    let mut renderer = Renderer::new(&screen, InterpMode::DepthCorrect, CullMode::Backface, RenderMode::Debug, DepthTest::Less);
 
     let mut key_states: Keys = [false; 256];
 

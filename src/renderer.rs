@@ -4,7 +4,8 @@ use crate::{Camera, Screen};
 use crate::geometry::*;
 use crate::logger::Logger;
 use crate::mesh::{Mesh, Primitive};
-use crate::shader::{BasePixelShader, BaseVertexShader, ClippingContext};
+use crate::pixel_shader::BasePixelShader;
+use crate::vertex_shader::{BaseVertexShader, ClippingContext};
 use crate::utils::{fp_equals, Color, Pixel, Vec2, Vec3, Vec4, FP_TOLERANCE};
 
 #[derive(Debug, Copy, Clone, PartialEq)]
